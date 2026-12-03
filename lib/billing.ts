@@ -12,7 +12,12 @@ export interface HoldInput {
   model: string;
   reserved: number;
   priceSnapshot: string;
+  ttlSeconds: number;
 }
+
+export const DEFAULT_CREDIT_HOLD_TTL_SECONDS = 120;
+const MAX_CREDIT_HOLD_TTL_SECONDS = 3600;
+
 function validAmount(value: number): boolean {
   return Number.isSafeInteger(value) && value >= 0 && value <= 2147483647;
 }
@@ -31,15 +36,17 @@ export function assertCompatibleHold(
 // 모든 예약은 한 트랜잭션에서 멱등 게이트를 먼저 통과한다.
 export async function holdCredits(input: HoldInput): Promise<HoldResult> {
   if (!validAmount(input.reserved) || input.reserved === 0 || input.requestId.length > 128 || !input.requestId ||
-      !input.model || input.model.length > 512 || !input.priceSnapshot || input.priceSnapshot.length > 4096) throw new Error("INVALID_HOLD");
+      !input.model || input.model.length > 512 || !input.priceSnapshot || input.priceSnapshot.length > 4096 ||
+      !Number.isSafeInteger(input.ttlSeconds) || input.ttlSeconds < 1 ||
+      input.ttlSeconds > MAX_CREDIT_HOLD_TTL_SECONDS) throw new Error("INVALID_HOLD");
   const client = await getPool().connect();
   try {
     await client.query("BEGIN");
     const inserted = await client.query<{ id: string }>(
       `INSERT INTO usage_ledger (user_id, idem_key, type, status, model, reserved_amount, reserved_until, price_snapshot)
-       VALUES ($1, $2, 'usage', 'held', $3, $4, now() + interval '120 seconds', $5)
+       VALUES ($1, $2, 'usage', 'held', $3, $4, now() + ($5::integer * interval '1 second'), $6)
        ON CONFLICT (user_id, idem_key) DO NOTHING RETURNING id`,
-      [input.userId, input.requestId, input.model, input.reserved, input.priceSnapshot],
+      [input.userId, input.requestId, input.model, input.reserved, input.ttlSeconds, input.priceSnapshot],
     );
     if (!inserted.rowCount) {
       const existing = await client.query<{

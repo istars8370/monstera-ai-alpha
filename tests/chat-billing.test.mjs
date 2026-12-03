@@ -4,7 +4,7 @@ import { NextRequest } from "next/server.js";
 import { POST as chat } from "../app/api/chat/route.ts";
 import { POST as manualReclaim } from "../app/api/internal/credits/reclaim/route.ts";
 import { createSessionToken } from "../lib/session-token.ts";
-import { holdCredits, settleCredits } from "../lib/billing.ts";
+import { DEFAULT_CREDIT_HOLD_TTL_SECONDS, holdCredits, settleCredits } from "../lib/billing.ts";
 import { matchingReviewedProviderPrices, estimateRouteMaximumCost } from "../lib/provider-cost-policy.ts";
 import { resetTestDb, addUser, addModel } from "./mocks/db-pool.mjs";
 import { resetBillingMock, seedBillingCredit, billingCredit, billingLedger, failNextBillingQuery, expireBillingLedger } from "./mocks/billing-pool.mjs";
@@ -46,6 +46,7 @@ function initialHold() {
     userId: alice, requestId, model: modelId,
     reserved: estimateRouteMaximumCost(snapshots).estimatedMaximumMicroUsd,
     priceSnapshot: JSON.stringify(snapshots),
+    ttlSeconds: DEFAULT_CREDIT_HOLD_TTL_SECONDS,
   };
 }
 beforeEach(() => {

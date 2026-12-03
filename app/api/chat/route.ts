@@ -3,7 +3,7 @@ import { trustedOrigin } from "@/lib/request-origin";
 import { Redis } from "@upstash/redis";
 import { approvedFreeModels, reserveAlphaRequest, reserveEstimatedDailyBudget, type FreeModelRecord } from "@/lib/alpha-cost-control";
 import { matchingReviewedProviderPrices, estimateRouteMaximumCost } from "@/lib/provider-cost-policy";
-import { holdCredits, settleCredits } from "@/lib/billing";
+import { DEFAULT_CREDIT_HOLD_TTL_SECONDS, holdCredits, settleCredits } from "@/lib/billing";
 import { authenticatedUser } from "@/lib/auth";
 import { getPool } from "@/db/pool";
 import { DatabaseModelRegistry } from "@/lib/model-registry";
@@ -174,6 +174,7 @@ export async function POST(request: NextRequest): Promise<Response> {
         const held = await holdCredits({
           userId: user.id, requestId, model: requestedModels.join("|"),
           reserved: reservedAmount, priceSnapshot: JSON.stringify(snapshots),
+          ttlSeconds: DEFAULT_CREDIT_HOLD_TTL_SECONDS,
         });
         if (held.status === "insufficient") {
           return Response.json({ code: "INSUFFICIENT_CREDITS" }, { status: 402 });

@@ -10,13 +10,21 @@ const alice = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const bob = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const base = {
   userId: alice, requestId: "request-1", model: "mock/alpha",
-  reserved: 40, priceSnapshot: '{"testing":true,"version":1}',
+  reserved: 40, priceSnapshot: '{"testing":true,"version":1}', ttlSeconds: 120,
 };
 
 beforeEach(() => {
   resetBillingMock();
   seedBillingCredit(alice, 100);
   seedBillingCredit(bob, 70);
+});
+
+test("billing lifecycle: explicit reservation TTL is applied in seconds", async () => {
+  const holdStarted = Date.now();
+  await holdCredits({ ...base, requestId: "request-ttl", ttlSeconds: 30 });
+  const reservedUntil = billingLedger(alice, "request-ttl").reserved_until;
+  assert.ok(reservedUntil >= holdStarted + 30000);
+  assert.ok(reservedUntil <= Date.now() + 30000);
 });
 
 test("billing lifecycle: one hold, duplicate suppression, partial settlement and replay", async () => {

@@ -1,100 +1,60 @@
-# MONSTERA AI — Private Alpha Integration
+# MONSTERA AI
 
-Next.js 15, TypeScript, Neon PostgreSQL/Drizzle, Upstash Redis, OpenRouter and DeepInfra.
+MONSTERA AI is a private alpha integration of the T1–T12 application modules. The current main branch includes the integrated Next.js app, Google OIDC flow, PostgreSQL/Drizzle data layer, Redis-backed limits, model registry, provider adapters, chat streaming, and cost/privacy policy checks.
 
-**Status:** integration development; not deployed or production-approved. A successful source build does not prove live API connectivity.
+## Current status — 2026-12-04
 
-## Verified development commands
+- The exact PR #2 source head passed all seven pre-merge checks; post-merge main verification passed on commit `4e7e355`.
+- Live external AI API calls: 0. Provider and OAuth tests use fixtures; live endpoint behavior is unverified.
+- Production deployments: 0. No live-user operation is verified.
+- Google OAuth, managed Neon/Upstash connectivity, provider behavior and billing have not been verified with live accounts.
+- Paid credit settlement remains disabled. Internal estimates, request caps and registry prices do not control or prove a provider's actual bill.
+- Browser chat history is stored in plaintext IndexedDB. It is not encrypted at rest.
+- Local Ollama and Venice support are not part of the current main snapshot.
 
-    corepack enable
+The CI checks cover frozen dependency installation, typecheck, lint, unit/fixture tests, browser journeys, localhost HTTP checks, disposable PostgreSQL and Redis checks, and container smoke. Green CI verifies those isolated checks; it does not certify external account configuration, live provider behavior, production deployment, or charges.
+
+## Run locally
+
+Use Node.js 22 and pnpm 9.15.9:
+
     corepack pnpm install --frozen-lockfile
     corepack pnpm typecheck
     corepack pnpm lint
     corepack pnpm test
     corepack pnpm build
+    corepack pnpm dev
 
-GitHub Actions runs frozen install/typecheck/lint/test/build, real localhost HTTP smoke, Playwright Chromium UI journeys against mocked external responses, disposable PostgreSQL/Redis checks, and a pinned-container smoke test. These checks do NOT certify live Google, Neon, Upstash or paid AI provider calls.
+The local browser suite uses Playwright and the app's mock fixtures. CI provisions its browser automatically. On Windows, Next standalone trace packaging can fail if the OS blocks symbolic-link creation; use a symlink-capable environment to reproduce the Linux CI build.
 
-## Browser verification and safety gates
+## Environment setup
 
-- Browser suite: `pnpm exec playwright install --only-shell chromium` then start Next locally and run `pnpm exec playwright test --config=playwright.config.mjs`. CI runs the complete setup automatically.
-- Offline integration setup check: `node scripts/preflight.mjs` prints statuses only; it does not reveal secrets or contact providers.
-- Release readiness and blockers: [MVP Release Gates v1.8](docs/MVP_RELEASE_GATES_v1.8.md).
-- Non-deployment operations checklist: [Operational Readiness Runbook](ALPHA_DEPLOY.md).
+Copy `.env.example` to `.env.local`. Keep credentials out of Git and use nonproduction accounts.
 
-## Environment configuration
+- `ALPHA_BASIC_USER` / `ALPHA_BASIC_PASSWORD`: temporary alpha access gate, not user identity.
+- `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`: OAuth Web client. Register `MONSTERA_PUBLIC_ORIGIN/api/auth/google/callback`.
+- `MONSTERA_PUBLIC_ORIGIN`: public origin; HTTPS outside local development.
+- `MONSTERA_SESSION_SECRET`: at least 32 random UTF-8 bytes.
+- `DATABASE_URL`: nonproduction PostgreSQL/Neon database.
+- `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN`: Redis-backed rate limiting.
+- `OPENROUTER_API_KEY` / `DEEPINFRA_API_KEY`: server-side provider credentials.
+- `MONSTERA_FREE_CHAT_ENABLED`: defaults to disabled; enables only the configured alpha chat path.
+- `MONSTERA_ALPHA_APPROVED_MODELS`: exact `provider:model` allowlist.
+- `MONSTERA_ALPHA_DAILY_REQUEST_CAP`: per-user daily request ceiling. This is a request count, not a spending ceiling.
 
-Copy .env.example to .env.local locally, and keep real values out of Git.
+Do not enable provider calls until provider data handling, exact model pricing, upstream spending limits, and account-level controls have been reviewed.
 
-- ALPHA_BASIC_USER / ALPHA_BASIC_PASSWORD: temporary alpha access gate, **not user identity**.
-- MONSTERA_PUBLIC_ORIGIN: HTTPS outside localhost.
-- GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET: Google OAuth Web client. Register redirect URI as origin + /api/auth/google/callback.
-- MONSTERA_SESSION_SECRET: at least 32 random UTF-8 bytes; HMAC-authenticated HttpOnly session cookies; session_epoch permits revocation.
-- DATABASE_URL: correct Neon environment. Never use a production URL for local tests.
-- OPENROUTER_API_KEY / DEEPINFRA_API_KEY: server-side provider keys.
-- UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN: required for per-user rate limiting.
-- MONSTERA_FREE_CHAT_ENABLED=true: explicit opt-in for enabled zero-price-model alpha chat only. Default disabled.
-- MONSTERA_ALPHA_APPROVED_MODELS: comma-separated exact provider:model ID allowlist (e.g. openrouter:provider/model). Required even when DB price is zero.
-- MONSTERA_ALPHA_DAILY_REQUEST_CAP: positive integer 1..1000. Per-user limit is 10/min; global daily cap is atomic in Redis. Both fail closed when unavailable. **Request counts are NOT a monetary budget.**
+## Release and data notes
 
-Even a zero-priced local model can incur upstream provider costs. Set operator-approved usage limits before enabling any real provider.
-
-## Current product behavior
-
-1. Basic Auth protects the private alpha entry point; it is not multi-user authentication.
-2. Google OAuth uses HMAC-signed state, nonce, PKCE and RSA-signed ID token verification. Immutable Google subject (sub) identifies a user. Email-only legacy accounts or an email collision require a separate ownership-verified linking process; never auto-claim accounts by email. New users receive zero credits.
-3. Session identity and tier are derived from the signed server cookie and database, never from user ID or tier fields supplied by the client. Logout advances session_epoch, invalidating old sessions. A stale tab presenting another account's expected user ID is rejected (409).
-4. /api/models lists enabled models permitted by tier; /api/chat streams with OpenRouter and DeepInfra adapters.
-5. The model router only falls back before the first streamed chunk. Unknown/forbidden models return 404/403 before streaming. Requests are size-limited, cancellable and rate-limited in explicitly enabled alpha mode; output max_tokens is bounded at 1024.
-6. Conversation content is not intentionally persisted server-side. Browser chat content is stored in **plaintext IndexedDB**, keyed by authenticated user ID. It is not locally encrypted at rest.
-7. Application tables: users, credits, usage_ledger, model_registry, sync_blobs. Sync blobs must contain ciphertext from client-side encryption only.
-
-## Release blockers
-
-- Validate the full Google login round-trip and nonproduction Neon user lookup with real credentials.
-- Validate real provider responses, per-user rate limits, model access and cancellation.
-- Approve credit units/prices, then integrate transactional hold/settlement into the API and verify actual usage/cancellation with isolated test accounts. Current SQL and billing helper tests are **not** an enabled or verified paid billing system; real paid charges remain disabled.
-- Seed approved model registry entries; none are automatically enabled by default.
-- Approve a provider-specific upstream spending budget. Even zero-price registry models can generate provider charges; a count limit is not a spending ceiling.
-- Review provider data processing, local IndexedDB plaintext privacy, account isolation and operational monitoring.
-- Request explicit approval for main merge, production DB changes, deployment, actual payments and public launch.
-
-See db/migrations and tests for generated SQL and automated test cases.
-
-## v1.8 safety and staging
-
-- Cost estimates are USD-micro *predictions*, not verified provider charges. Reviewed upstream prices, a separate operator-confirmed provider hard budget, and Redis call/estimated-cost caps are now mandatory for alpha provider dispatch.
-- Actual paid credit charging is still disabled. Billing replay mismatch fails closed.
-- Local IndexedDB content is plaintext and visible to the browser profile. The UI offers an explicit confirmed purge of all device chat records.
-- Staging preflight is offline only. See docs/MVP_RELEASE_GATES_v1.8.md and ALPHA_DEPLOY.md.
-
-
-## v1.9 staging/release status
-
-Current milestone: security and billing integrity fixes, disposable backup
-restore verification, and nonproduction provider-budget decision checklist.
-No live Google, Neon, Upstash or AI model usage; paid charging remains disabled.
-
-- [v1.9 staging and credit policy decisions](docs/STAGING_ACCEPTANCE_v1.9.md)
-- [v1.9 MVP Release Gate assessment](docs/MVP_RELEASE_GATES_v1.9.md)
-- [staging and incident runbook](ALPHA_DEPLOY.md)
-
+- OAuth and provider integrations have automated fixture coverage; real sign-in and external requests remain unverified.
+- Chat content is not intentionally stored by the server. The browser keeps conversation history in plaintext IndexedDB, scoped by authenticated user ID.
+- Database migrations and billing helpers are tested against disposable fixtures. Production migration, paid credit settlement, backups, monitoring, and rollback have not been verified.
+- See [release gates](docs/RELEASE_GATES.md) before any deployment or live-account test.
 
 ## Credit hold wiring — isolated evaluation only
 
-- \`/api/chat\` requires UUID \`X-Monstera-Request-Id\` when alpha chat is enabled.
-  Repeated attempts use the same UUID and payload for idempotency.
-- \`MONSTERA_INTERNAL_CREDIT_TEST_MODE=true\` enables the real \`holdCredits\`
-  and \`settleCredits\` helpers **only when NODE_ENV is not production**.
-  The switch is FALSE by default and **production refuses it**, so this is
-  NOT paid billing activation or an approved USD-to-credit conversion.
-- The simulation treats 1 internal testing credit as 1 estimated USD-micro.
-  It estimates output cost from provider usage.outputTokens, or characters
-  if usage is absent; a fallback uses the larger output rate. Actual input
-  fees, billed-but-undelivered usage and provider invoice discrepancies
-  are NOT reconciled. This formula is NOT valid for real monetary charging.
-- Test-only manual reclaim route:
-  \`POST /api/internal/credits/reclaim\` requires a strong
-  \`MONSTERA_RECLAIM_OPERATOR_KEY\`, same-origin request, test mode and
-  nonproduction NODE_ENV; it calls the existing \`reclaimExpired\` helper.
-- No real provider or DB calls are part of this PR's tests.
+- `/api/chat` requires UUID `X-Monstera-Request-Id` when the isolated credit test mode is enabled. Retries reuse the same request ID and payload.
+- `MONSTERA_INTERNAL_CREDIT_TEST_MODE=true` enables existing `holdCredits` and `settleCredits` helpers only outside production. It defaults to false and production rejects it; paid billing stays disabled.
+- The simulation treats one internal test credit as one estimated USD-micro. It estimates output cost from `usage.outputTokens`, or from characters if usage is absent. It does not reconcile input fees, billed-but-undelivered usage, or provider invoice differences; this is not a real charging formula.
+- A bounded `ttlSeconds` value controls reservation expiry; chat currently requests 120 seconds. Manual reclaim at `POST /api/internal/credits/reclaim` requires a strong `MONSTERA_RECLAIM_OPERATOR_KEY`, same-origin request, test mode, and nonproduction `NODE_ENV`.
+- Tests use fixture databases and mocked provider responses. They do not make real provider or production database calls.
