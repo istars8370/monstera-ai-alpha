@@ -50,3 +50,11 @@ Do not enable provider calls until provider data handling, exact model pricing, 
 - Chat content is not intentionally stored by the server. The browser keeps conversation history in plaintext IndexedDB, scoped by authenticated user ID.
 - Database migrations and billing helpers are tested against disposable fixtures. Production migration, paid credit settlement, backups, monitoring, and rollback have not been verified.
 - See [release gates](docs/RELEASE_GATES.md) before any deployment or live-account test.
+
+## Credit hold wiring — isolated evaluation only
+
+- `/api/chat` requires UUID `X-Monstera-Request-Id` when the isolated credit test mode is enabled. Retries reuse the same request ID and payload.
+- `MONSTERA_INTERNAL_CREDIT_TEST_MODE=true` enables existing `holdCredits` and `settleCredits` helpers only outside production. It defaults to false and production rejects it; paid billing stays disabled.
+- The simulation treats one internal test credit as one estimated USD-micro. It estimates output cost from `usage.outputTokens`, or from characters if usage is absent. It does not reconcile input fees, billed-but-undelivered usage, or provider invoice differences; this is not a real charging formula.
+- A bounded `ttlSeconds` value controls reservation expiry; chat currently requests 120 seconds. Manual reclaim at `POST /api/internal/credits/reclaim` requires a strong `MONSTERA_RECLAIM_OPERATOR_KEY`, same-origin request, test mode, and nonproduction `NODE_ENV`.
+- Tests use fixture databases and mocked provider responses. They do not make real provider or production database calls.

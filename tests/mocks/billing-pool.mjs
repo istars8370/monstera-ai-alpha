@@ -42,14 +42,14 @@ async function query(sqlInput, params = []) {
     throw new Error("MOCK_DATABASE_WRITE_FAILED");
   }
   if (sql.includes("INSERT INTO usage_ledger") && sql.includes("ON CONFLICT")) {
-    const [userId, requestId, model, reservedAmount, priceSnapshot] = params;
+    const [userId, requestId, model, reservedAmount, ttlSeconds, priceSnapshot] = params;
     const key = keyFor(userId, requestId);
     if (state.ledger.has(key)) return response();
     const id = "ledger-" + (++state.nextId);
     state.ledger.set(key, {
       id, user_id: userId, idem_key: requestId, model,
       reserved_amount: reservedAmount, settled_amount: 0, price_snapshot: priceSnapshot,
-      reserved_until: Date.now() + 120000, status: "held",
+      reserved_until: Date.now() + ttlSeconds * 1000, status: "held",
     });
     return response([{ id }]);
   }
