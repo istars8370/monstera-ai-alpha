@@ -49,4 +49,4 @@ Do not enable provider calls until provider data handling, exact model pricing, 
 - OAuth and provider integrations have automated fixture coverage; real sign-in and external requests remain unverified.
 - Chat content is not intentionally stored by the server. The browser keeps conversation history in plaintext IndexedDB, scoped by authenticated user ID.
 - Database migrations and billing helpers are tested against disposable fixtures. Production migration, paid credit settlement, backups, monitoring, and rollback have not been verified.
-- See [release gates](docs/MVP_RELEASE_GATES_v1.9.md), [staging acceptance](docs/STAGING_ACCEPTANCE_v1.9.md), and [operational runbook](ALPHA_DEPLOY.md) before any deployment or live-account test.
+- See [release gates](docs/RELEASE_GATES.md) before any deployment or live-account test.
