@@ -4,13 +4,13 @@
 
 ## 현재 상태
 
-기준 브랜치는 `integration/t1-t12`이며 Draft PR #2가 열려 있다. 가장 최근 검증이 완료된 기준점은 `0d0f9d7abab59131127e03980988d1274fc186ed`로, 일반 CI 성공, 모의 단위·통합 테스트 64/64, 실제 Chromium으로 수행한 **모의 외부 연동** 테스트 9/9 및 격리 통합 CI 6/6 성공이 확인되었다. 이후 v2.0 커밋 `d06f557603e5c2aad0e350f03925dc8c0e4f6533`의 일반 CI는 **성공**, 통합 CI는 확인 당시 **대기 중(성공 미확정)**이었다. Google·Neon·Upstash·OpenRouter·DeepInfra 실연동, 실제 공급자 지출 상한, 유료 과금 및 배포는 검증하거나 승인하지 않았다. 문서 전용 PR의 자체 검증은 별도로 보고한다. 현재 분류는 **Development Verified**이며 **Staging Verified / Private Alpha Ready / Paid MVP Ready / Production Approved 모두 미도달**이다.
+기준 브랜치는 `main`이다. T1–T12 통합 PR #2의 소스 HEAD `50d4d0d43c81bed5d1f982b638fe5c64a6a50bb5`가 2026-12-04에 merge commit `4e7e355624b968fd96dffddacf33de8922aab8dd`로 병합되었다. 해당 소스 HEAD의 7개 CI 체크와 병합 후 main 검증이 성공했고 README 갱신 커밋 `f368c82f70e76e890f96ef44312c5b12adf9a01a`의 main 검증도 성공했다. 실제 Google·Neon·Upstash·AI 공급자 호출, 공급자 계정 지출 상한, 유료 과금 및 배포는 검증하지 않았다. 실 API 호출과 production 배포는 0건이다. 현재 분류는 **Development Verified**이며 **Staging Verified / Private Alpha Ready / Paid MVP Ready / Production Approved 모두 미도달**이다.
 
 ## G1–G10 릴리스 게이트
 
 | 게이트 | 판정 | 남은 증거 |
 | --- | --- | --- |
-| G1 — Build | PASS (검증된 기준점 한정) | 새로운 HEAD에서 고정 설치·타입·Lint·테스트·프로덕션 빌드 확인 |
+| G1 — Build | PASS (PR #2 exact HEAD CI 및 post-merge main 검증) | 각 후속 PR의 정확한 HEAD에서 고정 설치·타입·Lint·테스트·프로덕션 빌드 확인 |
 | G2 — Database | PARTIAL | 폐기용 PostgreSQL 마이그레이션·트랜잭션·백업 복원 성공; 실제 비운영 Neon 소유권과 연결 미확인 |
 | G3 — Identity | PARTIAL | 모의 Google OIDC, 서명 세션 및 사용자 분리 검증; 실제 Google 로그인·Neon 연동 미확인 |
 | G4 — Chat | PARTIAL | 모의 공급자 SSE·중단·라우팅 검증; 실제 공급자 스트림 미검증 |
@@ -73,7 +73,7 @@ corepack pnpm build
 6. **계정 및 개인정보:** Google `sub`, `session_epoch`, 크레딧 권한, 브라우저 IndexedDB(현재 **평문**) 및 다중 탭 기록 노출을 검토한다. 로그아웃은 로컬 기록을 자동 삭제하지 않는다.
 7. **재개:** 비용·데이터·개인정보 사건을 해결하고 운영자가 단계별로 승인할 때만 Staging/출시 게이트 재평가.
 
-금지: 명시적 승인 없는 `main` 병합, Fly 배포, 운영 DB 변경, 공급자 유료 호출, Stripe, 유료 크레딧 차감, 키 회전, 공개 출시.
+금지: 이 착륙 런북의 순차 절차와 해당 HEAD의 초록 CI를 거치지 않은 `main` 병합, Fly 배포, 운영 DB 변경, 공급자 유료 호출, Stripe, 유료 크레딧 차감, 키 회전, 공개 출시.
 
 ## 검증 이력 (기록 보존)
 
@@ -87,5 +87,6 @@ corepack pnpm build
 - **v1.9 중간** — `2e13d7f`; 64/64 단위·모의, 9/9 Chromium 모의, 통합 6/6: [CI 41323290412](https://github.com/istars8370/monstera-ai-alpha/actions/runs/41323290412), [통합 41323287574](https://github.com/istars8370/monstera-ai-alpha/actions/runs/41323287574).
 - **v1.9 최종** — `0d0f9d7`; [CI 41323485219](https://github.com/istars8370/monstera-ai-alpha/actions/runs/41323485219), [통합 41323481785](https://github.com/istars8370/monstera-ai-alpha/actions/runs/41323481785), 모두 성공.
 - **v2.0** — `d06f557`; 일반 CI는 **success**, 통합 CI는 최종 확인 당시 **queued / PASS 미확정**: [CI 41388795431](https://github.com/istars8370/monstera-ai-alpha/actions/runs/41388795431), [통합 41388790509](https://github.com/istars8370/monstera-ai-alpha/actions/runs/41388790509).
+- **T1–T12 integration (2026-12-04)** — PR #2 source HEAD `50d4d0d`; seven pre-merge checks succeeded, merge commit `4e7e355`; post-merge main verification and README commit `f368c82` verification succeeded. No live provider/OAuth call or production deployment was performed.
 
 이력 문서의 원문은 [archive](archive/MVP_RELEASE_GATES_v2.0.md)에 Git 기록과 함께 보관한다. 새 버전 릴리스 게이트 파일은 생성하지 않는다.
