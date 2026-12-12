@@ -1,9 +1,9 @@
 name: Alpha integration checks
 on:
   push:
-    branches: [integration/t1-t12]
+    branches: [main, integration/t1-t12]
   pull_request:
-    branches: [integration/t1-t12]
+    branches: [main, integration/t1-t12]
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true

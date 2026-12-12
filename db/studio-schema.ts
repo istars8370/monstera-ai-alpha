@@ -1,4 +1,4 @@
-import { boolean, check, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid, varchar } from "drizzle-orm/pg-core";
+import { boolean, check, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid, varchar } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { usageLedger, users } from "@/db/schema";
 
@@ -18,7 +18,6 @@ export const studioDrafts = pgTable("studio_drafts", {
   check("studio_drafts_revision_positive",sql`${table.revision} >= 1`),
   check("studio_drafts_state_allowed",sql`${table.state} IN ('DRAFT', 'REVIEW_REQUIRED', 'APPROVED', 'EXPORTED')`),
 ]);
-
 /** Human-entered private order bookkeeping, wholly separate from service credits. */
 export const studioOrders = pgTable("studio_orders", {
   orderId: uuid("order_id").primaryKey().defaultRandom(),
@@ -90,17 +89,4 @@ export const studioJobs = pgTable("studio_jobs", {
   check("studio_jobs_token_limits",sql`(${table.maxTokens} IS NULL OR ${table.maxTokens} BETWEEN 1 AND 16384) AND (${table.usageInTokens} IS NULL OR ${table.usageInTokens} >= 0) AND (${table.usageOutTokens} IS NULL OR ${table.usageOutTokens} >= 0)`),
   check("studio_jobs_modality_allowed",sql`${table.modality} IN ('text','image','video','audio')`),
   check("studio_jobs_status_allowed",sql`${table.status} IN ('queued','running','succeeded','failed','reclaimed')`),
-]);
-
-/** UTC daily grants are unique per user and calendar day. */
-export const walletGrants = pgTable("wallet_grants", {
-  userId: uuid("user_id").notNull().references(() => users.id, {onDelete:"cascade"}),
-  day: date("day", {mode:"string"}).notNull(),
-  textGranted: integer("text_granted").notNull().default(0),
-  imageGranted: integer("image_granted").notNull().default(0),
-  videoGranted: integer("video_granted").notNull().default(0),
-  createdAt: timestamp("created_at", {withTimezone:true}).notNull().defaultNow(),
-}, (table) => [
-  primaryKey({columns:[table.userId,table.day]}),
-  check("wallet_grants_nonnegative",sql`${table.textGranted} >= 0 AND ${table.imageGranted} >= 0 AND ${table.videoGranted} >= 0`),
 ]);

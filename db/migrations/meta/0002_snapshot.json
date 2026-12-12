@@ -1,5 +1,5 @@
 {
-  "id": "00556e5c-b41e-441f-a374-24ded41d3833",
+  "id": "a5496b63-101f-4ded-941d-ca78a2adfcad",
   "prevId": "985b5719-e467-4e3b-89c9-cf0ea16906e6",
   "version": "7",
   "dialect": "postgresql",
@@ -401,6 +401,24 @@
           "primaryKey": false,
           "notNull": false
         },
+        "wallet_address": {
+          "name": "wallet_address",
+          "type": "varchar(64)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "wallet_verified_at": {
+          "name": "wallet_verified_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_grant_day": {
+          "name": "last_grant_day",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
         "tier": {
           "name": "tier",
           "type": "varchar(32)",
@@ -452,103 +470,46 @@
           "columns": [
             "google_sub"
           ]
+        },
+        "users_wallet_address_unique": {
+          "name": "users_wallet_address_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "wallet_address"
+          ]
         }
       },
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "users_tier_allowed": {
+          "name": "users_tier_allowed",
+          "value": "\"users\".\"tier\" IN ('free', 'creator', 'studio')"
+        }
+      },
       "isRLSEnabled": false
     },
-    "public.studio_drafts": {
-      "name": "studio_drafts",
+    "public.wallet_grants": {
+      "name": "wallet_grants",
       "schema": "",
       "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
         "user_id": {
           "name": "user_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
         },
-        "revision": {
-          "name": "revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 1
-        },
-        "state": {
-          "name": "state",
-          "type": "varchar(24)",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'DRAFT'"
-        },
-        "brief": {
-          "name": "brief",
-          "type": "jsonb",
+        "day": {
+          "name": "day",
+          "type": "date",
           "primaryKey": false,
           "notNull": true
-        },
-        "content": {
-          "name": "content",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "checks": {
-          "name": "checks",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
         }
       },
-      "indexes": {
-        "studio_drafts_owner_updated_idx": {
-          "name": "studio_drafts_owner_updated_idx",
-          "columns": [
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "updated_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
+      "indexes": {},
       "foreignKeys": {
-        "studio_drafts_user_id_users_id_fk": {
-          "name": "studio_drafts_user_id_users_id_fk",
-          "tableFrom": "studio_drafts",
+        "wallet_grants_user_id_users_id_fk": {
+          "name": "wallet_grants_user_id_users_id_fk",
+          "tableFrom": "wallet_grants",
           "tableTo": "users",
           "columnsFrom": [
             "user_id"
@@ -560,19 +521,18 @@
           "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "studio_drafts_revision_positive": {
-          "name": "studio_drafts_revision_positive",
-          "value": "\"studio_drafts\".\"revision\" >= 1"
-        },
-        "studio_drafts_state_allowed": {
-          "name": "studio_drafts_state_allowed",
-          "value": "\"studio_drafts\".\"state\" IN ('DRAFT', 'REVIEW_REQUIRED', 'APPROVED', 'EXPORTED')"
+      "compositePrimaryKeys": {
+        "wallet_grants_user_id_day_pk": {
+          "name": "wallet_grants_user_id_day_pk",
+          "columns": [
+            "user_id",
+            "day"
+          ]
         }
       },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
       "isRLSEnabled": false
     }
   },

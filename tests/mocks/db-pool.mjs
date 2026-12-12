@@ -1,9 +1,9 @@
 // In-memory query adapter for route-handler tests. Never imported in Next runtime.
 // Real SQL uniqueness/rollback is separately tested against disposable PostgreSQL.
-const state = { users: new Map(), models: new Map(), credits: new Map(), drafts: new Map(), orders: new Map(), grants: new Map(), jobs: new Map(), queries: [], sequence: 0 };
+const state = { users: new Map(), models: new Map(), credits: new Map(), drafts: new Map(), orders: new Map(), walletGrants: new Map(), jobs: new Map(), queries: [], sequence: 0 };
 
 export function resetTestDb() {
-  state.users.clear(); state.models.clear(); state.credits.clear(); state.drafts.clear(); state.orders.clear(); state.grants.clear(); state.jobs.clear(); state.queries.length = 0;
+  state.users.clear(); state.models.clear(); state.credits.clear(); state.drafts.clear(); state.orders.clear(); state.walletGrants.clear(); state.jobs.clear(); state.queries.length = 0;
   state.sequence = 0;
 }
 export function addUser(row) { state.users.set(row.id, { ...row }); }
@@ -11,6 +11,7 @@ export function addModel(row) { state.models.set(row.id, { ...row }); }
 export function seedStudioResultJob(row) {state.jobs.set(row.id,{...row});}
 export function addCredits(userId, balance, reserved = 0) { state.credits.set(userId, { balance, reserved, image_balance:0, video_balance:0 }); }
 export function queries() { return [...state.queries]; }
+export function grantDays(userId) { return [...state.walletGrants.keys()].filter(key => key.startsWith(userId + ":")); }
 export function findUserByGoogleSub(sub) { return [...state.users.values()].find(row => row.google_sub === sub); }
 
 function duplicate() {
@@ -21,6 +22,71 @@ function duplicate() {
 async function query(sqlInput, parameters = []) {
   const sql = String(sqlInput);
   state.queries.push({ sql, parameters });
+  if (sql.includes("SELECT id, session_epoch FROM users WHERE wallet_address = $1")) {
+    const found = [...state.users.values()].find(user => user.wallet_address === parameters[0]);
+    return { rows: found ? [found] : [], rowCount: found ? 1 : 0 };
+  }
+  if (sql.startsWith("UPDATE users SET wallet_address = $1")) {
+    const [address, userId] = parameters;
+    const user = state.users.get(userId);
+    if (!user || (user.wallet_address && user.wallet_address !== address)) return { rows: [], rowCount: 0 };
+    const owner = [...state.users.values()].find(row => row.wallet_address === address && row.id !== userId);
+    if (owner) { const error = duplicate(); throw error; }
+    user.wallet_address = address; user.wallet_verified_at = new Date();
+    return { rows: [{ id: user.id, session_epoch: user.session_epoch }], rowCount: 1 };
+  }
+  if (sql.startsWith("UPDATE users SET wallet_verified_at = now()")) {
+    const user = state.users.get(parameters[0]);
+    if (!user) return { rows: [], rowCount: 0 };
+    user.wallet_verified_at = new Date();
+    return { rows: [{ id: user.id, session_epoch: user.session_epoch }], rowCount: 1 };
+  }
+  if (sql.startsWith("SELECT wallet_address FROM users WHERE id = $1")) {
+    const user = state.users.get(parameters[0]);
+    return { rows: user ? [{ wallet_address: user.wallet_address ?? null }] : [], rowCount: user ? 1 : 0 };
+  }
+  if (sql.startsWith("UPDATE users SET tier = 'free'")) {
+    const user = state.users.get(parameters[0]);
+    if (!user) return { rows: [], rowCount: 0 };
+    user.tier = "free";
+    return { rows: [], rowCount: 1 };
+  }
+  if (sql.startsWith("UPDATE users SET tier = $1")) {
+    const [tier, userId, address] = parameters;
+    const user = state.users.get(userId);
+    if (!user || user.wallet_address !== address) return { rows: [], rowCount: 0 };
+    user.tier = tier;
+    return { rows: [], rowCount: 1 };
+  }
+  if (sql.includes("INSERT INTO wallet_grants")) {
+    const key = parameters[0] + ":" + parameters[1];
+    if (state.walletGrants.has(key)) return { rows: [], rowCount: 0 };
+    state.walletGrants.set(key, {
+      userId: parameters[0], day: parameters[1],
+      text: parameters[2] ?? 0, image: parameters[3] ?? 0, video: parameters[4] ?? 0,
+    });
+    return { rows: [{ user_id: parameters[0] }], rowCount: 1 };
+  }
+  if (sql.startsWith("UPDATE credits SET balance = balance + $1") ||
+      sql.startsWith("UPDATE credits SET balance=balance+$1,image_balance=image_balance+$2")) {
+    const [amount, image, video, userId] = sql.includes("image_balance") ? parameters : [parameters[0], 0, 0, parameters[1]];
+    const credit = state.credits.get(userId);
+    if (!credit || credit.balance > 2147483647 - amount ||
+        credit.image_balance > 2147483647 - image || credit.video_balance > 2147483647 - video) {
+      return { rows: [], rowCount: 0 };
+    }
+    credit.balance += amount;
+    credit.image_balance += image;
+    credit.video_balance += video;
+    return { rows: [], rowCount: 1 };
+  }
+  if (sql.startsWith("UPDATE users SET last_grant_day = $1")) {
+    const [day, userId] = parameters;
+    const user = state.users.get(userId);
+    if (!user) return { rows: [], rowCount: 0 };
+    user.last_grant_day = day;
+    return { rows: [], rowCount: 1 };
+  }
   if (sql.includes("INSERT INTO users(email, google_sub, email_verified_at)")) {
     const [email, sub] = parameters;
     const matched = findUserByGoogleSub(sub);
@@ -44,20 +110,6 @@ async function query(sqlInput, parameters = []) {
     const user = state.users.get(parameters[0]);
     if (user) user.session_epoch++;
     return { rows: [], rowCount: user ? 1 : 0 };
-  }
-  if (sql.includes("INSERT INTO wallet_grants (user_id,day,text_granted")) {
-    const [userId,day,text,image,video]=parameters;
-    const key=userId+":"+day;
-    if(state.grants.has(key))return {rows:[],rowCount:0};
-    state.grants.set(key,{userId,day,text,image,video});
-    return {rows:[{user_id:userId}],rowCount:1};
-  }
-  if (sql.includes("UPDATE credits SET balance=balance+$1,image_balance=image_balance+$2")) {
-    const [text,image,video,userId]=parameters;
-    const row=state.credits.get(userId);
-    if(!row)return {rows:[],rowCount:0};
-    row.balance+=text;row.image_balance+=image;row.video_balance+=video;
-    return {rows:[],rowCount:1};
   }
   if (sql.includes("INSERT INTO studio_orders (user_id,service,price_krw")) {
     const [userId,service,price,paid,cash,minutes,rate,labor,fee,revisions,refund,contribution,
@@ -169,9 +221,10 @@ const pool = {
           snapshot = {
             users: new Map([...state.users].map(([id, user]) => [id, { ...user }])),
             credits: new Map([...state.credits].map(([id, credit]) => [id, { ...credit }])),
-            grants: new Map([...state.grants].map(([key, grant]) => [key, { ...grant }])),
+            walletGrants: new Map([...state.walletGrants].map(([key, grant]) => [key, { ...grant }])),
             jobs: new Map([...state.jobs].map(([id,job])=>[id,{...job}])),
             drafts: new Map([...state.drafts].map(([id,draft])=>[id,{...draft}])),
+            orders: new Map([...state.orders].map(([id,order])=>[id,{...order}])),
             sequence: state.sequence,
           };
           return { rows: [], rowCount: null };
@@ -181,9 +234,10 @@ const pool = {
           if (snapshot) {
             state.users = snapshot.users;
             state.credits = snapshot.credits;
-            state.grants = snapshot.grants;
+            state.walletGrants = snapshot.walletGrants;
             state.jobs = snapshot.jobs;
             state.drafts = snapshot.drafts;
+            state.orders = snapshot.orders;
             state.sequence = snapshot.sequence;
           }
           snapshot = undefined;

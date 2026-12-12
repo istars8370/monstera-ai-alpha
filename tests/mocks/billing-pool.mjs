@@ -173,7 +173,8 @@ async function query(sqlInput, params = []) {
     return response([],1);
   }
   if (sql.includes("INSERT INTO usage_ledger") && sql.includes("ON CONFLICT")) {
-    const [userId, requestId, model, reservedAmount, priceSnapshot, modality = "text", ttlSeconds = 120] = params;
+    const [userId, requestId, model, reservedAmount, ttlSeconds, priceSnapshot] = params;
+    const modality = params[6] ?? "text";
     const key = keyFor(userId, requestId);
     if (state.ledger.has(key)) return response();
     const id = "ledger-" + (++state.nextId);

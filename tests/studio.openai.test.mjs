@@ -43,5 +43,9 @@ test("OpenAI adapter sends only mocked request, reuses bounded SSE parser",async
 });
 test("OpenAI adapter rejects truncated provider streams",async()=>{
  const adapter=new OpenAIAdapter("mock-not-real",async()=>new Response('data: {"choices":[{"delta":{"content":"partial"}}]}\n\n',{status:200}));
- await assert.rejects(async()=>{for await(const _ of adapter.chatStream({model:"mock",messages:[]})){}},/UPSTREAM_TRUNCATED_SSE/);
+ await assert.rejects(async()=>{
+  for await(const chunk of adapter.chatStream({model:"mock",messages:[]})) {
+   assert.equal(chunk.type,"delta");
+  }
+ },/UPSTREAM_TRUNCATED_SSE/);
 });

@@ -8,6 +8,7 @@ const input = {
   model: "mock/approved",
   reserved: 100,
   priceSnapshot: '{"unit":"mock","version":1}',
+  ttlSeconds: 120,
 };
 const stored = {
   model: input.model,
@@ -31,6 +32,9 @@ test("billing: credit amounts must fit PostgreSQL signed int32 and be positive f
   await assert.rejects(holdCredits({ ...input, model: "" }), /INVALID_HOLD/);
   await assert.rejects(holdCredits({ ...input, priceSnapshot: "" }), /INVALID_HOLD/);
   await assert.rejects(holdCredits({ ...input, priceSnapshot: "x".repeat(4097) }), /INVALID_HOLD/);
+  for (const ttlSeconds of [0, -1, 1.5, 3601, Number.MAX_SAFE_INTEGER]) {
+    await assert.rejects(holdCredits({ ...input, ttlSeconds }), /INVALID_HOLD/);
+  }
   for (const bad of [-1, NaN, Infinity, 1.5, 2147483648]) {
     await assert.rejects(settleCredits(input.userId, input.requestId, bad), /INVALID_SETTLEMENT/);
   }
