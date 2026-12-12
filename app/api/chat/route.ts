@@ -130,7 +130,7 @@ export async function POST(request: NextRequest): Promise<Response> {
   if (billingRequested && process.env.NODE_ENV === "production") {
     return Response.json({ code: "CREDIT_BILLING_NOT_APPROVED" }, { status: 503 });
   }
-  const requestId = request.headers.get("x-monstera-request-id");
+  const requestId = request.headers.get("x-monstera-request-id")?.toLowerCase();
   if (!requestId || !UUID.test(requestId)) {
     return Response.json({ code: "INVALID_REQUEST_ID" }, { status: 400 });
   }

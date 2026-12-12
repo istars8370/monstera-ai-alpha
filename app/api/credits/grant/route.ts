@@ -3,19 +3,10 @@ import { authenticatedUser } from "@/lib/auth";
 import { getPool } from "@/db/pool";
 import { trustedOrigin } from "@/lib/request-origin";
 import { fetchWalletTier, type WalletTier } from "@/lib/solana-wallet";
+import { claimDailyGrantInTransaction, grantForTier, type DailyGrant } from "@/lib/wallet-grants";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-function configuredGrant(tier: WalletTier): number {
-  const key = "MONSTERA_DAILY_GRANT_" + tier.toUpperCase();
-  const raw = process.env[key];
-  if (!raw) return 0;
-  if (!/^(?:0|[1-9][0-9]*)$/.test(raw)) throw new Error("INVALID_GRANT_POLICY");
-  const amount = Number(raw);
-  if (!Number.isSafeInteger(amount) || amount > 1_000_000) throw new Error("INVALID_GRANT_POLICY");
-  return amount;
-}
 
 // 소유권 검증은 서명으로 완료된 지갑 주소만 DB에서 읽는다.
 // 클라이언트의 userId, tier, token balance를 절대 신뢰하지 않는다.
@@ -48,11 +39,10 @@ export async function POST(request: NextRequest): Promise<Response> {
     } catch { return Response.json({ code: "GRANT_UNAVAILABLE" }, { status: 503 }); }
     return Response.json({ code: "SOLANA_RPC_UNAVAILABLE", tier: "free", granted: 0 }, { status: 503 });
   }
-  let grant: number;
-  try { grant = configuredGrant(tier); }
+  let amounts: DailyGrant;
+  try { amounts = grantForTier(tier); }
   catch { return Response.json({ code: "INVALID_GRANT_POLICY" }, { status: 503 }); }
 
-  const day = new Date().toISOString().slice(0, 10);
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -61,33 +51,14 @@ export async function POST(request: NextRequest): Promise<Response> {
       [tier, user.id, wallet],
     );
     if (current.rowCount !== 1) throw new Error("USER_INVARIANT_BROKEN");
-    if (grant === 0) {
-      await client.query("COMMIT");
-      return Response.json({ tier, granted: 0, alreadyGranted: false });
-    }
-    const record = await client.query<{ user_id: string }>(
-      "INSERT INTO wallet_grants(user_id, day) VALUES ($1, $2) " +
-      "ON CONFLICT (user_id, day) DO NOTHING RETURNING user_id",
-      [user.id, day],
-    );
-    if (record.rowCount === 0) {
-      await client.query("COMMIT");
-      return Response.json({ tier, granted: 0, alreadyGranted: true });
-    }
-    if (record.rowCount !== 1) throw new Error("WALLET_GRANT_INVARIANT_BROKEN");
-    const changed = await client.query(
-      "UPDATE credits SET balance = balance + $1, updated_at = now() " +
-      "WHERE user_id = $2 AND balance <= 2147483647 - $1",
-      [grant, user.id],
-    );
-    if (changed.rowCount !== 1) throw new Error("CREDIT_INVARIANT_BROKEN");
-    const marked = await client.query(
-      "UPDATE users SET last_grant_day = $1 WHERE id = $2", [day, user.id],
-    );
-    if (marked.rowCount !== 1) throw new Error("USER_INVARIANT_BROKEN");
+    const result = await claimDailyGrantInTransaction(client, user.id, tier, new Date(), amounts);
     await client.query("COMMIT");
-    return Response.json({ tier, granted: grant, alreadyGranted: false }, {
-      headers: { "Cache-Control": "no-store" },
+    return Response.json({
+      tier,
+      granted: result.amounts.text,
+      alreadyGranted: result.status === "already_granted",
+    }, {
+      headers: { "Cache-Control": "no-store", "X-Wallet-Grant-Day": result.day },
     });
   } catch {
     await client.query("ROLLBACK").catch(() => undefined);

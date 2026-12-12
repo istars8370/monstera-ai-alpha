@@ -1,5 +1,7 @@
 import { Pool, neonConfig } from "@neondatabase/serverless";
+import pg from "pg";
 import WebSocket from "ws";
+import { localMockDatabaseConfig } from "./local-mock-config";
 
 // Interactive Neon transactions require WebSocket transport. Keep credentials server-side.
 neonConfig.webSocketConstructor = WebSocket;
@@ -19,15 +21,27 @@ export function validateDatabaseUrl(value: string | undefined, production = fals
   return value;
 }
 
-let pool: Pool | undefined;
-export function getPool(): Pool {
+interface DatabaseQuery {
+  query<Row>(sql: string, params?: unknown[]): Promise<{ rows: Row[]; rowCount: number | null }>;
+}
+
+export interface DatabaseClient extends DatabaseQuery {
+  release(): void;
+}
+
+interface DatabasePool extends DatabaseQuery {
+  connect(): Promise<DatabaseClient>;
+  end(): Promise<void>;
+}
+
+let pool: DatabasePool | undefined;
+export function getPool(): DatabasePool {
   if (!pool) {
-    const url = validateDatabaseUrl(process.env.DATABASE_URL, process.env.NODE_ENV === "production");
-    pool = new Pool({
-      connectionString: url,
-      max: 5,
-      connectionTimeoutMillis: 6000,
-      idleTimeoutMillis: 30000,
+    const options = { max: 5, connectionTimeoutMillis: 6000, idleTimeoutMillis: 30000 };
+    const local = localMockDatabaseConfig();
+    pool = local ? new pg.Pool({ ...options, ...local }) : new Pool({
+      ...options,
+      connectionString: validateDatabaseUrl(process.env.DATABASE_URL, process.env.NODE_ENV === "production"),
     });
   }
   return pool;
