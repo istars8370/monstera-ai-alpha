@@ -1,5 +1,4 @@
-import { getPool } from "@/db/pool";
-import type { PoolClient } from "@neondatabase/serverless";
+import { getPool, type DatabaseClient } from "@/db/pool";
 
 export type WalletGrantTier = "free" | "creator" | "studio";
 export interface DailyGrant {
@@ -39,7 +38,7 @@ export function grantForTier(tier: WalletGrantTier, env: NodeJS.ProcessEnv = pro
 }
 
 export async function claimDailyGrantInTransaction(
-  client: PoolClient,
+  client: DatabaseClient,
   userId: string,
   tier: WalletGrantTier,
   now = new Date(),

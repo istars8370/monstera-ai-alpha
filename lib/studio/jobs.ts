@@ -89,9 +89,10 @@ export async function finalizeStudioJob(
   const client = await getPool().connect();
   try {
     await client.query("BEGIN");
-    const selected = await client.query<StudioJob & {ledger_status: string}>(
+    const selected = await client.query<StudioJob & {ledger_status: string; lease_active: boolean | null}>(
       `SELECT j.id,j.user_id,j.ledger_id,j.modality,j.model,j.status,j.provider_job_id,
-        j.created_at,j.finished_at,j.lease_token,j.execution_mode,l.status AS ledger_status
+        j.created_at,j.finished_at,j.prompt,j.lease_token,j.execution_mode,
+        j.lease_until > clock_timestamp() AS lease_active,l.status AS ledger_status
        FROM usage_ledger l JOIN studio_jobs j ON j.ledger_id=l.id
        WHERE j.id=$1 AND j.user_id=$2 AND l.user_id=$2 AND l.idem_key=$3
        FOR UPDATE OF l,j`,
@@ -102,11 +103,11 @@ export async function finalizeStudioJob(
     if (!["queued","running"].includes(current.status) || current.ledger_status !== "held") {
       throw new StudioInputError(409,"이미 종료된 작업입니다.");
     }
-    if(current.lease_token && !completion) {
+    if((current.prompt != null || current.lease_token) && !completion) {
       throw new StudioInputError(409,"lease가 있는 작업은 일반 정산 경로에서 완료할 수 없습니다.");
     }
     if(completion && (current.status!=="running" || current.execution_mode!=="mock" ||
-      current.lease_token!==completion.leaseToken)) {
+      current.lease_token!==completion.leaseToken || !current.lease_active)) {
       throw new StudioInputError(409,"작업 lease가 만료됐거나 다른 워커에 속합니다.");
     }
     const settlement = await settleCreditsInTransaction(
@@ -118,6 +119,7 @@ export async function finalizeStudioJob(
         `UPDATE studio_jobs SET status=$3,finished_at=now(),lease_token=NULL,lease_until=NULL,
          result_text=$5,usage_in_tokens=$6,usage_out_tokens=$7,last_error_code=NULL
          WHERE id=$1 AND user_id=$2 AND status='running' AND lease_token=$4
+           AND lease_until > clock_timestamp()
          RETURNING id,user_id,ledger_id,modality,model,status,provider_job_id,created_at,finished_at`,
         [jobId,userId,succeeded?"succeeded":"failed",completion.leaseToken,
           completion.resultText??null,completion.usage?.inputTokens??null,
@@ -128,7 +130,10 @@ export async function finalizeStudioJob(
          RETURNING id,user_id,ledger_id,modality,model,status,provider_job_id,created_at,finished_at`,
         [jobId,userId,succeeded?"succeeded":"failed"],
       );
-    if (result.rowCount !== 1 || !result.rows[0]) throw new Error("JOB_STATE_INVARIANT_BROKEN");
+    if (result.rowCount !== 1 || !result.rows[0]) {
+      if (completion) throw new StudioInputError(409,"작업 lease가 만료됐습니다.");
+      throw new Error("JOB_STATE_INVARIANT_BROKEN");
+    }
     await client.query("COMMIT");
     return result.rows[0];
   } catch(error) {
@@ -149,14 +154,14 @@ export async function reclaimStaleJobs(maxAgeSeconds=0,limit=100):Promise<number
       `SELECT j.id AS job_id,l.id AS ledger_id,l.user_id,l.modality,l.reserved_amount
        FROM usage_ledger l INNER JOIN studio_jobs j ON j.ledger_id=l.id
        WHERE l.status='held' AND j.status IN ('queued','running')
-         AND l.reserved_until < now()
-         AND (j.status='queued' OR j.lease_until IS NULL OR j.lease_until < now())
+         AND l.reserved_until <= now()
+         AND (j.status='queued' OR j.lease_until IS NULL OR j.lease_until <= now())
          AND j.created_at < now() - ($1::int * interval '1 second')
        ORDER BY l.reserved_until
        FOR UPDATE OF l,j SKIP LOCKED LIMIT $2`,
       [maxAgeSeconds,limit],
     );
-    for(const item of result.rows) {
+    for(const item of result.rows.sort((a,b)=>a.user_id.localeCompare(b.user_id))) {
       if(item.modality!=="text"&&item.modality!=="image"&&item.modality!=="video")
         throw new Error("INVALID_LEDGER_MODALITY");
       const wallet=wallets[item.modality];
@@ -171,7 +176,7 @@ export async function reclaimStaleJobs(maxAgeSeconds=0,limit=100):Promise<number
         [item.ledger_id]);
       if(ledger.rowCount!==1)throw new Error("LEDGER_INVARIANT_BROKEN");
       const job=await client.query(
-        "UPDATE studio_jobs SET status='reclaimed',finished_at=now() WHERE id=$1 AND status IN ('queued','running')",
+        "UPDATE studio_jobs SET status='reclaimed',finished_at=now(),lease_token=NULL,lease_until=NULL WHERE id=$1 AND status IN ('queued','running')",
         [item.job_id]);
       if(job.rowCount!==1)throw new Error("JOB_INVARIANT_BROKEN");
     }
@@ -209,7 +214,7 @@ export async function claimNextMockJob(leaseToken:string):Promise<ClaimedMockJob
     const updated=await client.query<ClaimedMockJob>(
       `UPDATE studio_jobs SET status='running',attempt_count=attempt_count+1,
          started_at=COALESCE(started_at,now()),lease_token=$2,
-         lease_until=now()+interval '60 seconds',last_error_code=NULL
+         lease_until=clock_timestamp()+interval '60 seconds',last_error_code=NULL
        WHERE id=$1 AND status='queued' AND attempt_count < max_attempts
        RETURNING id,attempt_count,lease_token,lease_until,status`,
       [job.id,leaseToken],
@@ -227,28 +232,29 @@ export async function retryOrFailMockJob(job:ClaimedMockJob,errorCode:string):Pr
   const client=await getPool().connect();
   try{
     await client.query("BEGIN");
-    const row=await client.query<{attempt_count:number;max_attempts:number}>(
-      `SELECT j.attempt_count,j.max_attempts FROM usage_ledger l
+    const row=await client.query<{attempt_count:number;max_attempts:number;idem_key:string}>(
+      `SELECT j.attempt_count,j.max_attempts,l.idem_key FROM usage_ledger l
        JOIN studio_jobs j ON j.ledger_id=l.id
-       WHERE j.id=$1 AND j.user_id=$2 AND j.status='running' AND j.lease_token=$3
-         AND l.status='held'
+       WHERE j.id=$1 AND j.user_id=$2 AND l.user_id=$2 AND j.status='running' AND j.lease_token=$3
+         AND j.execution_mode='mock' AND j.lease_until > clock_timestamp() AND l.status='held'
        FOR UPDATE OF l,j`,
       [job.id,job.user_id,job.lease_token],
     );
     if(row.rowCount!==1||!row.rows[0])throw new StudioInputError(409,"작업 lease가 변경됐습니다.");
     const terminal=row.rows[0].attempt_count>=row.rows[0].max_attempts;
     if(terminal){
-      const result=await settleCreditsInTransaction(client,job.user_id,job.request_id,0);
+      const result=await settleCreditsInTransaction(client,job.user_id,row.rows[0].idem_key,0);
       if(result.status!=="settled")throw new Error("MOCK_FAILURE_SETTLEMENT_INVARIANT");
     }
     const newStatus=terminal?"failed":"queued";
     const updated=await client.query(
       `UPDATE studio_jobs SET status=$4,lease_token=NULL,lease_until=NULL,
-       last_error_code=$5,finished_at=CASE WHEN $4='failed' THEN now() ELSE NULL END
-       WHERE id=$1 AND user_id=$2 AND lease_token=$3 AND status='running'`,
+       last_error_code=$5,finished_at=CASE WHEN $4::varchar='failed' THEN now() ELSE NULL END
+       WHERE id=$1 AND user_id=$2 AND lease_token=$3 AND status='running'
+         AND lease_until > clock_timestamp()`,
       [job.id,job.user_id,job.lease_token,newStatus,errorCode],
     );
-    if(updated.rowCount!==1)throw new Error("MOCK_RETRY_INVARIANT");
+    if(updated.rowCount!==1)throw new StudioInputError(409,"작업 lease가 만료됐습니다.");
     await client.query("COMMIT");
     return newStatus;
   }catch(error){await client.query("ROLLBACK").catch(()=>undefined);throw error;}
@@ -269,11 +275,11 @@ export async function recoverExpiredMockLeases(limit=100):Promise<{requeued:numb
       `SELECT j.id,j.user_id,l.idem_key,j.attempt_count,j.max_attempts
        FROM usage_ledger l JOIN studio_jobs j ON j.ledger_id=l.id
        WHERE j.status='running' AND j.execution_mode='mock'
-         AND j.lease_until < now() AND l.status='held' AND l.reserved_until > now()
+         AND j.lease_until <= now() AND l.status='held' AND l.reserved_until > now()
        ORDER BY j.lease_until FOR UPDATE OF l,j SKIP LOCKED LIMIT $1`,
       [limit],
     );
-    for(const job of rows.rows){
+    for(const job of rows.rows.sort((a,b)=>a.user_id.localeCompare(b.user_id))){
       const terminal=job.attempt_count>=job.max_attempts;
       if(terminal){
         const settled=await settleCreditsInTransaction(client,job.user_id,job.idem_key,0);
@@ -281,7 +287,7 @@ export async function recoverExpiredMockLeases(limit=100):Promise<{requeued:numb
       }
       const updated=await client.query(
         `UPDATE studio_jobs SET status=$2,lease_token=NULL,lease_until=NULL,
-         last_error_code=$3,finished_at=CASE WHEN $2='failed' THEN now() ELSE NULL END
+         last_error_code=$3,finished_at=CASE WHEN $2::varchar='failed' THEN now() ELSE NULL END
          WHERE id=$1 AND status='running'`,
         [job.id,terminal?"failed":"queued",terminal?"MOCK_RETRY_LIMIT":"MOCK_LEASE_EXPIRED"],
       );

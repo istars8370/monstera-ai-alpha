@@ -85,16 +85,16 @@ async function query(sqlInput, params = []) {
     return response([{id,attempt_count:row.attempt_count,lease_token:leaseToken,
       lease_until:row.lease_until,status:"running"}]);
   }
-  if (sql.includes("SELECT j.attempt_count,j.max_attempts FROM usage_ledger")) {
+  if (sql.includes("SELECT j.attempt_count,j.max_attempts,l.idem_key FROM usage_ledger")) {
     const [id,userId,leaseToken]=params,row=state.jobs.get(id);
     const ledger=[...state.ledger.values()].find(l=>l.id===row?.ledger_id);
     if(!row||row.user_id!==userId||row.lease_token!==leaseToken||
-      row.status!=="running"||ledger?.status!=="held")return response();
-    return response([{attempt_count:row.attempt_count,max_attempts:row.max_attempts}]);
+      row.status!=="running"||ledger?.status!=="held"||!(row.lease_until>Date.now()))return response();
+    return response([{attempt_count:row.attempt_count,max_attempts:row.max_attempts,idem_key:ledger.idem_key}]);
   }
   if (sql.includes("UPDATE studio_jobs SET status=$4,lease_token=NULL")) {
     const [id,userId,leaseToken,status,code]=params,row=state.jobs.get(id);
-    if(!row||row.user_id!==userId||row.status!=="running"||row.lease_token!==leaseToken)return response();
+    if(!row||row.user_id!==userId||row.status!=="running"||row.lease_token!==leaseToken||!(row.lease_until>Date.now()))return response();
     Object.assign(row,{status,lease_token:null,lease_until:null,last_error_code:code,
       finished_at:status==="failed"?new Date():null});
     return response([],1);
@@ -135,7 +135,7 @@ async function query(sqlInput, params = []) {
     const ledger = [...state.ledger.values()].find(x=>x.id===job?.ledger_id);
     if (!job || !ledger || job.user_id!==userId || ledger.user_id!==userId ||
         ledger.idem_key!==requestId) return response();
-    return response([{...job,ledger_status:ledger.status}]);
+    return response([{...job,lease_active:job.lease_until>Date.now(),ledger_status:ledger.status}]);
   }
   if (sql.includes("FROM usage_ledger l INNER JOIN studio_jobs j")) {
     const [maxAgeSeconds,limit] = params;
@@ -143,6 +143,7 @@ async function query(sqlInput, params = []) {
       const ledger=[...state.ledger.values()].find(x=>x.id===job.ledger_id);
       if (!ledger || ledger.status!=="held" || !["queued","running"].includes(job.status) ||
           ledger.reserved_until>=Date.now() ||
+          (job.status==="running" && job.lease_until>Date.now()) ||
           job.created_at.getTime()>Date.now()-maxAgeSeconds*1000) return [];
       return [{job_id:job.id,ledger_id:ledger.id,user_id:ledger.user_id,
         modality:ledger.modality,reserved_amount:ledger.reserved_amount}];
@@ -158,7 +159,7 @@ async function query(sqlInput, params = []) {
     if(!row || row.user_id!==userId || !["queued","running"].includes(row.status))
       return response();
     const advanced=sql.includes("lease_token=NULL");
-    if(advanced && row.lease_token!==params[3])return response();
+    if(advanced && (row.lease_token!==params[3] || !(row.lease_until>Date.now())))return response();
     row.status=status;row.finished_at=new Date();
     if(advanced){
       row.result_text=params[4];row.usage_in_tokens=params[5];row.usage_out_tokens=params[6];
@@ -169,14 +170,16 @@ async function query(sqlInput, params = []) {
   if (sql.includes("UPDATE studio_jobs SET status='reclaimed'")) {
     const row=state.jobs.get(params[0]);
     if(!row || !["queued","running"].includes(row.status)) return response();
-    row.status="reclaimed";row.finished_at=new Date();
+    Object.assign(row,{status:"reclaimed",finished_at:new Date(),lease_token:null,lease_until:null});
     return response([],1);
   }
   if (sql.includes("INSERT INTO usage_ledger") && sql.includes("ON CONFLICT")) {
     const [userId, requestId, model, reservedAmount, ttlSeconds, priceSnapshot] = params;
     const modality = params[6] ?? "text";
     const key = keyFor(userId, requestId);
-    if (state.ledger.has(key)) return response();
+    if (state.ledger.has(key) || (params[7] && [...state.ledger.values()].some(
+      row => row.user_id === userId && row.idem_key.toLowerCase() === requestId,
+    ))) return response();
     const id = "ledger-" + (++state.nextId);
     state.ledger.set(key, {
       id, user_id: userId, idem_key: requestId, model,
@@ -186,8 +189,10 @@ async function query(sqlInput, params = []) {
     return response([{ id }]);
   }
   if (sql.includes("SELECT status, settled_amount, model, reserved_amount")) {
-    const row = state.ledger.get(keyFor(params[0], params[1]));
-    return response(row ? [row] : []);
+    const [userId, requestId, uuidKey] = params;
+    const items = [...state.ledger.values()].filter(row => row.user_id === userId &&
+      (row.idem_key === requestId || (uuidKey && row.idem_key.toLowerCase() === requestId)));
+    return response(items.slice(0, 2).map(row => ({ ...row })));
   }
   if (sql.includes("UPDATE credits SET image_reserved = image_reserved + $1") ||
       sql.includes("UPDATE credits SET video_reserved = video_reserved + $1")) {
@@ -236,8 +241,10 @@ async function query(sqlInput, params = []) {
     return response([], removed);
   }
   if (sql.includes("SELECT id, status, reserved_amount, settled_amount")) {
-    const row = state.ledger.get(keyFor(params[0], params[1]));
-    return response(row ? [row] : []);
+    const [userId, requestId, uuidKey] = params;
+    const items = [...state.ledger.values()].filter(row => row.user_id === userId &&
+      (row.idem_key === requestId || (uuidKey && row.idem_key.toLowerCase() === requestId)));
+    return response(items.slice(0, 2).map(row => ({ ...row })));
   }
   if (sql.includes("UPDATE credits SET balance = balance - $1, reserved = reserved - $2")) {
     const [charged, reserved, userId] = params;

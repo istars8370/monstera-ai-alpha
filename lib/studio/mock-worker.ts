@@ -17,7 +17,7 @@ function readStoredPrice(job:ClaimedMockJob):StoredMockPrice {
   try {value=JSON.parse(job.price_snapshot);}catch{throw new Error("MOCK_PRICE_SNAPSHOT_UNREADABLE");}
   if(!value||typeof value!=="object")throw new Error("MOCK_PRICE_SNAPSHOT_INVALID");
   const price=value as Record<string,unknown>;
-  if(price.mockOnly!==true||price.modelId!==job.model||price.provider!=="openai"||
+  if(price.mockOnly!==true||price.modelId!==job.model.toLowerCase()||price.provider!=="openai"||
     !Number.isSafeInteger(price.inputTokenCeiling)||price.inputTokenCeiling as number <
     Buffer.byteLength(job.prompt,"utf8")+8192 ||price.maxTokens!==job.max_tokens) {
     throw new Error("MOCK_PRICE_SNAPSHOT_MISMATCH");
@@ -47,12 +47,17 @@ export async function processNextMockJob(
   try{
     const price=readStoredPrice(job);
     if(job.tier!=="free"&&job.tier!=="creator"&&job.tier!=="studio")throw new Error("MOCK_USER_TIER_INVALID");
-    const router=new ModelRouter(new DatabaseModelRegistry(),{openai:adapter},timeoutMs);
+    const model = await new DatabaseModelRegistry().findEnabled(job.model);
+    if (!model || model.provider !== price.provider || model.upstreamId !== price.upstreamId) {
+      throw new Error("MOCK_PRICE_MODEL_CHANGED");
+    }
+    const router = new ModelRouter({ findEnabled: async (id) => id === model.id ? model : null },
+      { openai: adapter }, timeoutMs);
     const controller=new AbortController();
     const timer=setTimeout(()=>controller.abort(),timeoutMs);
     try {
       for await(const chunk of router.chatStream({
-        modelId:job.model,tier:job.tier as Tier,
+        modelId:model.id,tier:job.tier as Tier,
         messages:[{role:"user",content:job.prompt}],maxTokens:job.max_tokens,
         signal:controller.signal,
       })){

@@ -1,5 +1,4 @@
-import { getPool } from "@/db/pool";
-import type { PoolClient } from "@neondatabase/serverless";
+import { getPool, type DatabaseClient } from "@/db/pool";
 
 export type HoldResult =
   | { status: "held"; ledgerId: string }
@@ -50,7 +49,9 @@ export function assertCompatibleHold(
   }
 }
 
-export type BillingClient = PoolClient;
+export type BillingClient = DatabaseClient;
+
+const UUID_KEY = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 // The caller owns the transaction so a Studio job and its credit hold commit together.
 export async function holdCreditsInTransaction(client: BillingClient, input: HoldInput): Promise<HoldResult> {
@@ -67,11 +68,17 @@ export async function holdCreditsInTransaction(client: BillingClient, input: Hol
     throw new Error("INVALID_HOLD");
   }
 
+  const uuidKey = UUID_KEY.test(input.requestId);
+  const requestId = uuidKey ? input.requestId.toLowerCase() : input.requestId;
+  // Preserve existing mixed-case UUID rows while serializing new writes on the canonical key.
   const inserted = await client.query<{ id: string }>(
     `INSERT INTO usage_ledger (user_id, idem_key, type, status, model, reserved_amount, reserved_until, price_snapshot, modality)
-     VALUES ($1, $2, 'usage', 'held', $3, $4, now() + ($5::integer * interval '1 second'), $6, $7)
+     SELECT $1, $2::text, 'usage', 'held', $3, $4, now() + ($5::integer * interval '1 second'), $6, $7
+     WHERE NOT $8::boolean OR NOT EXISTS (
+       SELECT 1 FROM usage_ledger WHERE user_id = $1 AND lower(idem_key) = $2
+     )
      ON CONFLICT (user_id, idem_key) DO NOTHING RETURNING id`,
-    [input.userId, input.requestId, input.model, input.reserved, ttlSeconds, input.priceSnapshot, modality],
+    [input.userId, requestId, input.model, input.reserved, ttlSeconds, input.priceSnapshot, modality, uuidKey],
   );
   if (!inserted.rowCount) {
     const existing = await client.query<{
@@ -82,9 +89,11 @@ export async function holdCreditsInTransaction(client: BillingClient, input: Hol
       price_snapshot: string | null;
       modality?: string;
     }>(
-      "SELECT status, settled_amount, model, reserved_amount, price_snapshot, modality FROM usage_ledger WHERE user_id = $1 AND idem_key = $2",
-      [input.userId, input.requestId],
+      `SELECT status, settled_amount, model, reserved_amount, price_snapshot, modality
+       FROM usage_ledger WHERE user_id = $1 AND (idem_key = $2 OR ($3::boolean AND lower(idem_key) = $2)) LIMIT 2`,
+      [input.userId, requestId, uuidKey],
     );
+    if (existing.rows.length > 1) throw new Error("IDEMPOTENCY_KEY_REUSED");
     const item = existing.rows[0];
     if (!item) throw new Error("LEDGER_CONFLICT_RETRY");
     assertCompatibleHold(item, { ...input, modality });
@@ -209,7 +218,7 @@ export async function reclaimExpired(limit = 100): Promise<number> {
        ORDER BY reserved_until FOR UPDATE SKIP LOCKED LIMIT $1`,
       [limit],
     );
-    for (const item of expired.rows) {
+    for (const item of expired.rows.sort((a, b) => a.user_id.localeCompare(b.user_id))) {
       const modality = item.modality ?? "text";
       if (!isModality(modality)) throw new Error("INVALID_LEDGER_MODALITY");
       const wallet = wallets[modality];

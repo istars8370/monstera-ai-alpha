@@ -7,7 +7,7 @@ import {parseMockSubmission,submitMockGeneration} from "../lib/studio/mock-gener
 import {mockStudioEnabled} from "../lib/studio/mock-gate.ts";
 import {StudioMockProvider} from "../lib/studio/mock-provider.ts";
 import {processNextMockJob,runMockWorkerTick} from "../lib/studio/mock-worker.ts";
-import {claimNextMockJob,recoverExpiredMockLeases,finalizeStudioJob} from "../lib/studio/jobs.ts";
+import {claimNextMockJob,recoverExpiredMockLeases,finalizeStudioJob,retryOrFailMockJob} from "../lib/studio/jobs.ts";
 import {studioTextActualCredits} from "../lib/studio/generation-policy.ts";
 import {addUser,addModel,addCredits,resetTestDb} from "./mocks/db-pool.mjs";
 import {resetBillingMock,seedBillingCredit,seedBillingMockUser,billingWallet,
@@ -120,6 +120,7 @@ test("expired lease is recovered and old token cannot settle",async()=>{
  const claimed=await claimNextMockJob("dddddddd-dddd-4ddd-8ddd-dddddddddddd");
  assert.equal(claimed.status,"running");
  expireBillingMockJobLease(claimed.id);
+ await assert.rejects(retryOrFailMockJob(claimed,"MOCK_EXPIRED"),{status:409});
  const rec=await recoverExpiredMockLeases();
  assert.deepEqual(rec,{requeued:1,failed:0});
  assert.equal(billingJob(submitted.job.id).status,"queued");
@@ -128,8 +129,9 @@ test("expired lease is recovered and old token cannot settle",async()=>{
  }),{status:409});
  assert.equal((await runMockWorkerTick()).result.status,"succeeded");
 });
-test("legacy completion cannot bypass active mock lease fencing",async()=>{
+test("legacy completion cannot bypass mock lease fencing before or after claim",async()=>{
  const submitted=await submitMockGeneration(user,"creator",input);
+ await assert.rejects(finalizeStudioJob(user,submitted.job.id,requestId,1,true),{status:409});
  const job=await claimNextMockJob("dddddddd-dddd-4ddd-8ddd-dddddddddddd");
  assert.equal(job.id,submitted.job.id);
  await assert.rejects(finalizeStudioJob(user,job.id,requestId,1,true),{status:409});
@@ -139,6 +141,17 @@ test("legacy completion cannot bypass active mock lease fencing",async()=>{
  assert.equal((await recoverExpiredMockLeases()).requeued,1);
  assert.equal((await processNextMockJob()).status,"succeeded");
 });
+test("worker keeps the hold when an enabled model no longer matches its reviewed price",async()=>{
+ const submitted=await submitMockGeneration(user,"creator",input);
+ addModel({id:model,provider:"openai",upstream_id:"changed-model",tier_min:"free",
+  enabled:true,ctx:131072});
+ const result=await processNextMockJob();
+ assert.equal(result.status,"queued");
+ assert.equal(billingJob(submitted.job.id).last_error_code,"MOCK_PRICE_MODEL_CHANGED");
+ assert.equal(billingLedger(user,requestId).status,"held");
+ assert.equal(billingWallet(user).balance,30000);
+});
+
 test("usage cost is bounded by the reserved amount and max output tokens",()=>{
  const policy={inputCreditsPerMillionTokens:1000000,outputCreditsPerMillionTokens:2000000};
  assert.throws(()=>studioTextActualCredits(policy,{inputTokens:100,outputTokens:300},

@@ -65,7 +65,7 @@ export function parseGenerationPreflight(input: unknown): GenerationPreflightInp
   }
   return {
     modality: body.modality,
-    modelId: body.modelId,
+    modelId: body.modelId.toLowerCase(),
     prompt: body.prompt.trim(),
     maxTokens: body.maxTokens as number,
     consentExternal: true,
@@ -138,10 +138,10 @@ export function computeStudioTextReservation(
 }
 
 /** Read-only preflight. Never insert a hold, dispatch a provider, or create a job. */
-export async function evaluateStudioTextPreflight(
+export async function quoteStudioText(
   userId: string, tier: Tier, input: GenerationPreflightInput,
   env: NodeJS.ProcessEnv = process.env, now = new Date(),
-): Promise<TextGenerationPreflight> {
+): Promise<{ preflight: TextGenerationPreflight; policy: StudioCreditPriceSnapshot }> {
   enforceModalityTier(input.modality, tier);
   if (input.modality !== "text") throw new StudioInputError(501, "이 생성 기능은 준비 중입니다.");
 
@@ -185,7 +185,7 @@ export async function evaluateStudioTextPreflight(
   if (balance.balance - balance.reserved < reservation.maximumReservedCredits) {
     throw new StudioInputError(402,"사용 가능한 크레딧이 부족합니다.");
   }
-  return {
+  return { policy, preflight: {
     status: "preflight_only",
     canGenerate: false,
     creditsReserved: 0,
@@ -195,7 +195,11 @@ export async function evaluateStudioTextPreflight(
     inputTokenCeiling: reservation.inputTokenCeiling,
     maximumReservedCredits: reservation.maximumReservedCredits,
     priceReviewedAt: policy.reviewedAt,
-  };
+  } };
+}
+
+export async function evaluateStudioTextPreflight(...args: Parameters<typeof quoteStudioText>) {
+  return (await quoteStudioText(...args)).preflight;
 }
 
 /** Account for trusted provider-reported usage only, not client-supplied numbers.

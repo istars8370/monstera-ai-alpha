@@ -103,6 +103,11 @@ jobs:
       - name: Verify mock worker claims and expired leases on disposable PostgreSQL
         run: bash tests/studio-worker-lease-race.sh
 
+      - name: Run actual Studio CLI restart and settlement checks on fresh PostgreSQL
+        env:
+          STUDIO_CLI_TEST_PG_PORT: '5432'
+        run: node --experimental-transform-types --experimental-loader ./scripts/studio-worker-loader.mjs --test tests/studio-worker-postgres.integration.mjs
+
       - name: Validate disposable PostgreSQL backup and restore
         run: |
           set -euo pipefail
